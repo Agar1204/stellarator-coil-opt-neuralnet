@@ -6,8 +6,11 @@ from simsopt.geo import CurveXYZFourier, CurveLength, MeanSquaredCurvature
 import random
 from torch.utils.data import TensorDataset, DataLoader
 import os
+import sys
 
 
+# Fourier series with maximum order of magnitude of 10
+# Degrees of freedom of 63 (20 sine/cosine terms + 1 constant term for each of x, y, z)
 MAX_ORDER = 10
 MAX_DOFS = 3 * (2 * MAX_ORDER + 1)
 MODEL_PATH = "saved_model.pt"
@@ -18,23 +21,25 @@ STATS_PATH = "scaling_stats.npz"
 # Create a Model Class that inherits nn.Module. This neural network predicts coil length and mean squared curvature. 
 class Model(nn.Module):
   def __init__(self):
+    # Input layer, 3 hidden layers, output layer
     super().__init__() 
     self.fc1 = nn.Linear(MAX_DOFS, 512) 
     self.fc2 = nn.Linear(512, 512)     
     self.fc3 = nn.Linear(512, 512)
     self.fc4 = nn.Linear(512, 256)
     self.out = nn.Linear(256, 2)
+    # TODO: Experiment with different architectures, activation functions, # of hidden layers, etc.
 
   def forward(self, x):
+    # Forward pass through the network with ReLU activations
     x = F.relu(self.fc1(x))
     x = F.relu(self.fc2(x))
     x = F.relu(self.fc3(x))
     x = F.relu(self.fc4(x))
     x = self.out(x)
-
     return x
 
-def generate_data(samples=100000):
+def generate_data(samples=100000, training=False):
     inputs, labels = [], []
     for i in range(samples):
         order = random.randint(1, 10)
@@ -47,14 +52,14 @@ def generate_data(samples=100000):
             # Constant term
             initial_coefficients.append((np.random.rand() - 0.5) * 2.0 * 2.0)
             for n in range(1, order+1):
-                    # Implemented harmonic scaling to prioritize earlier coefficients
+                    # Harmonic scaling to prioritize earlier coefficients
                     scale = 2.0 / n
                      # Sine term
                     initial_coefficients.append((np.random.rand() - 0.5) * 2.0 * scale)
                     # Cosine term
                     initial_coefficients.append((np.random.rand() - 0.5) * 2.0 * scale)
 
-        # Pad end of vector with random coefficients with zeroes
+        # Pad end of vector with zeroes to ensure consistent input size
         initial_coefficients = np.array(initial_coefficients)
         coefficients = np.pad(initial_coefficients, (0, MAX_DOFS - num_dofs), 'constant', constant_values=(0, 0))
 
@@ -77,9 +82,9 @@ def generate_data(samples=100000):
     inputs_array = np.array(inputs, dtype=np.float32)
     labels_array = np.array(labels, dtype=np.float32) 
     scaled_inputs_array, scaled_labels_array = scale_data(inputs_array, labels_array)
-    np.savez(DATA_PATH, inputs=scaled_inputs_array, labels=scaled_labels_array) 
+    if training:
+        np.savez(DATA_PATH, inputs=scaled_inputs_array, labels=scaled_labels_array) 
     return inputs_array, scaled_labels_array
-
 def scale_data(inputs, labels):
     """ Since length will always be much larger than mean squared curvature, the optimizer would heavily prioritize 
         minimizing the length's loss. This is because length's loss function would dominate msc's loss function. 
@@ -112,15 +117,16 @@ def train_model(inputs, labels):
    # Load model, split data into training and testing sets
    model = Model()
 
-   # Create a dataset (for mini-batching)
    X = torch.tensor(np.array(inputs), dtype=torch.float32)
    Y = torch.tensor(np.array(labels), dtype=torch.float32)
 
+   # Wraps tensors into a dataset that can be indexed and iterated over
    dataset = TensorDataset(X, Y)
 
-   # Create dataloaders that automatically batches, shuffles and iterates through dataset
+   # Load data into iterable mini-batches with shuffling
    loader = DataLoader(dataset, batch_size=16384, shuffle=True)
 
+   # Define loss function and optimizer
    criterion = nn.MSELoss()
    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
 
@@ -134,38 +140,48 @@ def train_model(inputs, labels):
             Y_Pred = model.forward(batch_x)
             loss_len = criterion(Y_Pred[:, 0], batch_y[:, 0])
             loss_msc = criterion(Y_Pred[:, 1], batch_y[:, 1])
-            loss = loss_len + (20.0 * loss_msc)
-
-            # 2. Apply a scalar multiplier to the harder task (predicting curvature)
-            # total_loss = loss_len + (20.0 * loss_msc)              
+            loss = loss_len + (20.0 * loss_msc) # Applying a scalar multiplier to the harder task (predicting curvature)         
             
             # Backward pass
             optimizer.zero_grad()
-            loss.backward()
+            loss_len.backward(retain_graph=True)  # Compute gradients for length
+            loss_msc.backward()  # Compute gradients for MSC
             optimizer.step()
 
+            # Accumulate loss for reporting
             epoch_loss += loss
             epoch_loss_len += loss_len
             epoch_loss_msc += loss_msc   
         avg_loss = epoch_loss / len(loader)
-        print(epoch_loss_len / len(loader))
-        print(epoch_loss_msc / len(loader))
-        print(f'Epoch {epoch+1}, Loss: {avg_loss}')
-
+        avg_loss_len = epoch_loss_len / len(loader)
+        avg_loss_msc = epoch_loss_msc / len(loader)
+        if not epoch:
+            print("Losses are in scaled units (stds). Loss of 1.0 means the prediction is off by 1 standard deviation on average.")
+        print(f'Epoch {epoch+1}, Loss: {avg_loss}, Length Loss: {avg_loss_len}, MSC Loss: {avg_loss_msc}')
+   # Save the trained model
    torch.save(model.state_dict(), MODEL_PATH)
 
 if __name__ == "__main__":
-    # If datafile exists, load data from it. Otherwise, generate it. 
-    current_directory = os.getcwd()
-    files = os.listdir(current_directory)
-    if DATA_PATH not in files:
-        print("Generating data...")
-        inputs, labels = generate_data(5000000)
-    else:
-        print("Fetching data...")
-        data = np.load(DATA_PATH)
+    # Check for valid command-line arguments to either load data from a .npz file or generate new data
+    if sys.argv.__len__() > 2 or sys.argv.__len__() < 1:
+        print("Usage: python train.py [data_samples.npz]")
+        sys.exit(1)
+    elif sys.argv.__len__() == 2:
+        datafile = sys.argv[1]
+        cwd = os.getcwd()
+        files = os.listdir(cwd)
+        if datafile not in files or not datafile.endswith('.npz'):
+            print("Please provide a valid .npz data file.")
+            sys.exit(1)
+        print(f"Fetching data from {datafile}...")
+        data = np.load(datafile)
         inputs = data["inputs"]
         labels = data["labels"]
+    else:
+        print("Generating data...")
+        inputs, labels = generate_data(5000000, True)
+
     print("Training model...")
     train_model(inputs, labels)
+
     print(f'Model saved to: {MODEL_PATH}')
