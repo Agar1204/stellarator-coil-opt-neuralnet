@@ -15,18 +15,26 @@ Other objective functions like magnetic flux error, curvature, max_length, etc, 
 This enables fast coil design iteration without expensive numerical simulations using SIMSOPT.
 
 ## Installation
-```bash
-# Create and activate virtual environment
-python3 -m venv venv
-source venv/bin/activate  # On macOS/Linux
-venv\Scripts\activate   # On Windows
 
-# Install dependencies
-pip install --upgrade pip
-pip install -r requirements.txt
+Use Python 3.11 (tested with 3.11.14). If your virtual environment uses
+Python 3.8, create a new one with Python 3.11 before installing dependencies.
+The SIMSOPT source build requires NumPy 2, which pip cannot install on Python 3.8.
+
+On macOS or Linux, run
+
+```bash
+python3.11 -m venv .venv311
+source .venv311/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-**Note:** If `simsopt` installation fails due to C++ compilation issues, try: `pip install simsopt==1.6.5`
+On Windows PowerShell, run
+
+```powershell
+py -3.11 -m venv .venv311
+.\.venv311\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
 
 ### Training
 
@@ -107,7 +115,7 @@ The following three files are created during the training process and haven't be
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.11 (tested)
 - PyTorch
 - NumPy
 - SIMSOPT (for coil geometry generation)

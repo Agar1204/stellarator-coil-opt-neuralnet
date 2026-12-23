@@ -51,9 +51,9 @@ def generate_data(samples=100000, training=False):
         for coord in range(3):
             # Constant term
             initial_coefficients.append((np.random.rand() - 0.5) * 2.0 * 2.0)
-            for n in range(1, order+1):
+            for n in range(0, order):
                     # Harmonic scaling to prioritize earlier coefficients
-                    scale = 2.0 / n
+                    scale = 2.0 / (n + 1)
                      # Sine term
                     initial_coefficients.append((np.random.rand() - 0.5) * 2.0 * scale)
                     # Cosine term

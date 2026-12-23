@@ -21,3 +21,4 @@ share/
 # IDE
 .vscode/
 .idea/" > .gitignore
+work/
